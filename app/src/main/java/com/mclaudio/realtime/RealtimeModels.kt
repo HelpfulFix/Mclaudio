@@ -3,10 +3,9 @@ package com.mclaudio.realtime
 import com.google.gson.JsonObject
 import com.google.gson.annotations.SerializedName
 
-// OpenAI Realtime API event types
-// Reference: https://platform.openai.com/docs/api-reference/realtime
+// OpenAI Realtime API event types (GA format)
 
-// -- Client events (sent to server) --
+// -- Client events --
 
 data class SessionUpdateEvent(
     val type: String = "session.update",
@@ -14,33 +13,37 @@ data class SessionUpdateEvent(
 )
 
 data class SessionConfig(
-    val model: String = "gpt-4o-realtime-mini",
-    val modalities: List<String> = listOf("text", "audio"),
-    val voice: String = "alloy",
+    val type: String = "realtime",
+    val model: String = "gpt-realtime-mini",
     val instructions: String? = null,
-    @SerializedName("input_audio_format")
-    val inputAudioFormat: String = "pcm16",
-    @SerializedName("output_audio_format")
-    val outputAudioFormat: String = "pcm16",
-    @SerializedName("input_audio_transcription")
-    val inputAudioTranscription: InputAudioTranscription? = InputAudioTranscription(),
-    @SerializedName("turn_detection")
-    val turnDetection: TurnDetection? = TurnDetection(),
+    val audio: AudioConfig? = AudioConfig(),
     val tools: List<ToolDefinition>? = null
+)
+
+data class AudioConfig(
+    val input: AudioInputConfig? = AudioInputConfig(),
+    val output: AudioOutputConfig? = AudioOutputConfig()
+)
+
+data class AudioInputConfig(
+    val format: AudioFormat = AudioFormat(),
+    val transcription: InputAudioTranscription? = InputAudioTranscription()
+)
+
+data class AudioOutputConfig(
+    val format: AudioFormat = AudioFormat(),
+    val voice: String = "alloy"
+)
+
+data class AudioFormat(
+    val type: String = "pcm16",
+    val channels: Int = 1,
+    @SerializedName("sample_rate")
+    val sampleRate: Int = 24000
 )
 
 data class InputAudioTranscription(
     val model: String = "whisper-1"
-)
-
-data class TurnDetection(
-    val type: String = "server_vad",
-    @SerializedName("threshold")
-    val threshold: Double = 0.5,
-    @SerializedName("prefix_padding_ms")
-    val prefixPaddingMs: Int = 300,
-    @SerializedName("silence_duration_ms")
-    val silenceDurationMs: Int = 500
 )
 
 data class ToolDefinition(
@@ -52,11 +55,7 @@ data class ToolDefinition(
 
 data class InputAudioBufferAppendEvent(
     val type: String = "input_audio_buffer.append",
-    val audio: String // base64-encoded PCM16 audio
-)
-
-data class InputAudioBufferCommitEvent(
-    val type: String = "input_audio_buffer.commit"
+    val audio: String
 )
 
 data class ConversationItemCreateEvent(
@@ -71,7 +70,7 @@ data class ConversationItem(
 )
 
 data class ContentPart(
-    val type: String, // "input_text" or "input_audio"
+    val type: String,
     val text: String? = null,
     val audio: String? = null
 )
@@ -92,12 +91,12 @@ data class FunctionCallOutputItem(
     val output: String
 )
 
-// -- Server events (received from server) --
+// -- Server events --
 
 sealed class ServerEvent {
     data class SessionCreated(val session: JsonObject) : ServerEvent()
     data class SessionUpdated(val session: JsonObject) : ServerEvent()
-    data class ResponseAudioDelta(val delta: String) : ServerEvent() // base64 PCM16
+    data class ResponseAudioDelta(val delta: String) : ServerEvent()
     data class ResponseAudioDone(val itemId: String?) : ServerEvent()
     data class ResponseAudioTranscriptDelta(val delta: String) : ServerEvent()
     data class ResponseAudioTranscriptDone(val transcript: String) : ServerEvent()
@@ -111,6 +110,7 @@ sealed class ServerEvent {
         val name: String,
         val arguments: String
     ) : ServerEvent()
+    data class ConversationItemDone(val item: JsonObject) : ServerEvent()
     data class ResponseDone(val response: JsonObject?) : ServerEvent()
     data class Error(val message: String) : ServerEvent()
     data class RateLimitUpdated(val info: JsonObject?) : ServerEvent()

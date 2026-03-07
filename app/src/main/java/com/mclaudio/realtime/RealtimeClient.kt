@@ -24,7 +24,7 @@ class RealtimeClient @Inject constructor(
 ) {
     companion object {
         private const val REALTIME_URL = "wss://api.openai.com/v1/realtime"
-        private const val DEFAULT_MODEL = "gpt-4o-realtime-mini"
+        private const val DEFAULT_MODEL = "gpt-realtime-mini"
     }
 
     private val gson = Gson()
@@ -47,30 +47,38 @@ class RealtimeClient @Inject constructor(
         val request = Request.Builder()
             .url(url)
             .header("Authorization", "Bearer $apiKey")
-            .header("OpenAI-Beta", "realtime=v1")
             .build()
 
         val listener = object : WebSocketListener() {
             override fun onOpen(ws: WebSocket, response: Response) {
-                Timber.d("Realtime WebSocket connected")
+                Timber.d("Realtime WebSocket connected, response: ${response.code}")
                 _connectionState.value = ConnectionState.CONNECTED
 
-                // Configure session with server VAD for hands-free
+                // Configure session with server VAD for hands-free (GA format)
                 val sessionConfig = SessionConfig(
                     model = model,
-                    modalities = listOf("text", "audio"),
                     instructions = instructions,
-                    turnDetection = TurnDetection(),
-                    inputAudioTranscription = InputAudioTranscription(),
+                    audio = AudioConfig(),
                     tools = tools.ifEmpty { null }
                 )
                 val updateEvent = SessionUpdateEvent(session = sessionConfig)
-                ws.send(gson.toJson(updateEvent))
+                val json = gson.toJson(updateEvent)
+                Timber.d("Sending session.update: $json")
+                ws.send(json)
             }
 
             override fun onMessage(ws: WebSocket, text: String) {
+                // Log non-audio events (audio deltas are too noisy)
+                if (!text.contains("audio") || text.length < 500) {
+                    Timber.d("RAW EVENT: ${text.take(300)}")
+                }
                 val event = parseServerEvent(text)
-                trySend(event)
+                // Attach raw preview for Unknown events
+                if (event is ServerEvent.Unknown) {
+                    trySend(ServerEvent.Unknown(text.take(200)))
+                } else {
+                    trySend(event)
+                }
             }
 
             override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
@@ -101,6 +109,10 @@ class RealtimeClient @Inject constructor(
     }
 
     fun sendTextMessage(text: String) {
+        if (webSocket == null) {
+            Timber.e("sendTextMessage called but webSocket is null!")
+            return
+        }
         // Create a text message item and trigger response
         val item = ConversationItem(
             type = "message",
@@ -108,10 +120,14 @@ class RealtimeClient @Inject constructor(
             content = listOf(ContentPart(type = "input_text", text = text))
         )
         val createEvent = ConversationItemCreateEvent(item = item)
-        webSocket?.send(gson.toJson(createEvent))
+        val createJson = gson.toJson(createEvent)
+        Timber.d("Sending conversation.item.create: $createJson")
+        webSocket?.send(createJson)
 
         val responseEvent = ResponseCreateEvent()
-        webSocket?.send(gson.toJson(responseEvent))
+        val responseJson = gson.toJson(responseEvent)
+        Timber.d("Sending response.create: $responseJson")
+        webSocket?.send(responseJson)
     }
 
     fun sendFunctionCallOutput(callId: String, output: String) {
@@ -132,7 +148,7 @@ class RealtimeClient @Inject constructor(
     private fun parseServerEvent(json: String): ServerEvent {
         return try {
             val obj = JsonParser.parseString(json).asJsonObject
-            val type = obj.get("type")?.asString ?: return ServerEvent.Unknown("null")
+            val type = obj.get("type")?.asString ?: return ServerEvent.Unknown("no-type")
 
             when (type) {
                 "session.created" -> ServerEvent.SessionCreated(
@@ -141,6 +157,8 @@ class RealtimeClient @Inject constructor(
                 "session.updated" -> ServerEvent.SessionUpdated(
                     obj.getAsJsonObject("session") ?: JsonObject()
                 )
+
+                // Audio streaming events
                 "response.audio.delta" -> ServerEvent.ResponseAudioDelta(
                     obj.get("delta")?.asString ?: ""
                 )
@@ -153,35 +171,94 @@ class RealtimeClient @Inject constructor(
                 "response.audio_transcript.done" -> ServerEvent.ResponseAudioTranscriptDone(
                     obj.get("transcript")?.asString ?: ""
                 )
+
+                // Text streaming events
                 "response.text.delta" -> ServerEvent.ResponseTextDelta(
                     obj.get("delta")?.asString ?: ""
                 )
                 "response.text.done" -> ServerEvent.ResponseTextDone(
                     obj.get("text")?.asString ?: ""
                 )
+
+                // GA: output_text content part events
+                "response.content_part.delta",
+                "response.output_text.delta" -> {
+                    val delta = obj.get("delta")?.asString ?: ""
+                    ServerEvent.ResponseTextDelta(delta)
+                }
+                "response.content_part.done",
+                "response.output_text.done" -> {
+                    val text = obj.get("text")?.asString
+                        ?: obj.get("delta")?.asString ?: ""
+                    ServerEvent.ResponseTextDone(text)
+                }
+
+                // GA: audio content part events
+                "response.audio_part.delta",
+                "response.output_audio.delta" -> ServerEvent.ResponseAudioDelta(
+                    obj.get("delta")?.asString ?: ""
+                )
+                "response.audio_part.done",
+                "response.output_audio.done" -> ServerEvent.ResponseAudioDone(
+                    obj.get("item_id")?.asString
+                )
+                "response.output_audio_transcript.delta" -> ServerEvent.ResponseAudioTranscriptDelta(
+                    obj.get("delta")?.asString ?: ""
+                )
+                "response.output_audio_transcript.done" -> ServerEvent.ResponseAudioTranscriptDone(
+                    obj.get("transcript")?.asString ?: ""
+                )
+
+                // VAD events
                 "input_audio_buffer.speech_started" -> ServerEvent.InputAudioBufferSpeechStarted(
                     obj.get("audio_start_ms")?.asInt
                 )
                 "input_audio_buffer.speech_stopped" -> ServerEvent.InputAudioBufferSpeechStopped(
                     obj.get("audio_end_ms")?.asInt
                 )
+
+                // Transcription
                 "conversation.item.input_audio_transcription.completed" ->
                     ServerEvent.InputAudioTranscriptionCompleted(
                         obj.get("transcript")?.asString ?: ""
                     )
+
+                // GA: conversation.item.done - extract text/audio from completed item
+                "conversation.item.done" -> {
+                    val item = obj.getAsJsonObject("item") ?: JsonObject()
+                    ServerEvent.ConversationItemDone(item)
+                }
+
+                // Function calls
                 "response.function_call_arguments.done" -> ServerEvent.ResponseFunctionCallArgsDone(
                     callId = obj.get("call_id")?.asString ?: "",
                     name = obj.get("name")?.asString ?: "",
                     arguments = obj.get("arguments")?.asString ?: "{}"
                 )
+
+                // Response lifecycle
+                "response.created",
+                "response.in_progress" -> ServerEvent.Unknown(type) // ignore
                 "response.done" -> ServerEvent.ResponseDone(
                     obj.getAsJsonObject("response")
                 )
+
+                // Error
                 "error" -> {
                     val error = obj.getAsJsonObject("error")
                     ServerEvent.Error(error?.get("message")?.asString ?: "Unknown error")
                 }
+
                 "rate_limits.updated" -> ServerEvent.RateLimitUpdated(obj)
+
+                // Ignore these GA lifecycle events
+                "conversation.item.created",
+                "conversation.item.added",
+                "input_audio_buffer.committed",
+                "response.content_part.added",
+                "response.output_item.added",
+                "response.output_item.done" -> ServerEvent.Unknown(type)
+
                 else -> {
                     Timber.d("Unknown realtime event: $type")
                     ServerEvent.Unknown(type)
