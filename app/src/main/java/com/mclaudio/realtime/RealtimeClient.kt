@@ -24,7 +24,7 @@ class RealtimeClient @Inject constructor(
 ) {
     companion object {
         private const val REALTIME_URL = "wss://api.openai.com/v1/realtime"
-        private const val DEFAULT_MODEL = "gpt-realtime-mini"
+        private const val DEFAULT_MODEL = "gpt-4o-mini-realtime-preview"
     }
 
     private val gson = Gson()
@@ -54,11 +54,10 @@ class RealtimeClient @Inject constructor(
                 Timber.d("Realtime WebSocket connected, response: ${response.code}")
                 _connectionState.value = ConnectionState.CONNECTED
 
-                // Configure session with server VAD for hands-free (GA format)
+                // Configure session for text-only mode (no audio config needed)
                 val sessionConfig = SessionConfig(
-                    model = model,
                     instructions = instructions,
-                    audio = AudioConfig(),
+                    audio = null,
                     tools = tools.ifEmpty { null }
                 )
                 val updateEvent = SessionUpdateEvent(session = sessionConfig)
@@ -113,7 +112,12 @@ class RealtimeClient @Inject constructor(
             Timber.e("sendTextMessage called but webSocket is null!")
             return
         }
-        // Create a text message item and trigger response
+
+        // Clear audio buffer to prevent VAD interference
+        val clearEvent = JsonObject().apply { addProperty("type", "input_audio_buffer.clear") }
+        webSocket?.send(gson.toJson(clearEvent))
+
+        // Add text message to conversation
         val item = ConversationItem(
             type = "message",
             role = "user",
@@ -124,8 +128,10 @@ class RealtimeClient @Inject constructor(
         Timber.d("Sending conversation.item.create: $createJson")
         webSocket?.send(createJson)
 
-        val responseEvent = ResponseCreateEvent()
-        val responseJson = gson.toJson(responseEvent)
+        // Request text response explicitly
+        val responseJson = gson.toJson(ResponseCreateEvent(
+            response = ResponseCreateConfig(outputModalities = listOf("text"))
+        ))
         Timber.d("Sending response.create: $responseJson")
         webSocket?.send(responseJson)
     }
@@ -239,9 +245,14 @@ class RealtimeClient @Inject constructor(
                 // Response lifecycle
                 "response.created",
                 "response.in_progress" -> ServerEvent.Unknown(type) // ignore
-                "response.done" -> ServerEvent.ResponseDone(
-                    obj.getAsJsonObject("response")
-                )
+                "response.done" -> {
+                    val resp = obj.getAsJsonObject("response")
+                    val status = resp?.get("status")?.asString
+                    val statusDetails = resp?.get("status_details")
+                    val output = resp?.getAsJsonArray("output")
+                    Timber.d("response.done: status=$status, statusDetails=$statusDetails, outputSize=${output?.size()}")
+                    ServerEvent.ResponseDone(resp)
+                }
 
                 // Error
                 "error" -> {

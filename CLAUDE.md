@@ -1,5 +1,7 @@
 # CLAUDE.md
 
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
 ## Quick Reference
 - **Package**: `com.mclaudio`
 - **Build**: `cd /home/james/Mclaudio && ./gradlew assembleDebug`
@@ -34,9 +36,7 @@ User speaks → AudioManager captures 24kHz PCM16 mono
 - `mcp/McpModels.kt` — MCP data classes
 - `ui/chat/ChatViewModel.kt` — Orchestrates voice + text + MCP, owns ChatUiState
 - `ui/chat/ChatScreen.kt` — Compose UI with voice button, text input, project selector, debug messages
-- `ui/theme/Theme.kt` — Dark theme
 - `data/AppPreferences.kt` — DataStore for API key, model, voice, projects
-- `data/Project.kt` — Project data class
 - `di/AppModule.kt` — Hilt module
 
 ## CRITICAL: OpenAI Realtime API GA Format
@@ -49,13 +49,15 @@ The API moved from beta to GA and changed significantly. Do NOT use beta format.
   "session": {
     "type": "realtime",
     "model": "gpt-realtime-mini",
+    "output_modalities": ["audio"],
     "audio": {
       "input": {
-        "format": {"type": "pcm16", "channels": 1, "sample_rate": 24000},
+        "format": {"type": "audio/pcm", "rate": 24000},
+        "turn_detection": {"type": "semantic_vad"},
         "transcription": {"model": "whisper-1"}
       },
       "output": {
-        "format": {"type": "pcm16", "channels": 1, "sample_rate": 24000},
+        "format": {"type": "audio/pcm"},
         "voice": "alloy"
       }
     }
@@ -66,9 +68,9 @@ The API moved from beta to GA and changed significantly. Do NOT use beta format.
 ### What changed from beta to GA
 - **No `OpenAI-Beta: realtime=v1` header** — removed
 - **`session.type: "realtime"` required**
-- **No `modalities` field** — removed from session config
-- **No `turn_detection` field** — removed from session config
-- **`format` is an object** `{type, channels, sample_rate}` not a string `"pcm16"`
+- **`output_modalities`** replaces beta's `modalities` — use `["audio"]` or `["text"]`, NOT both
+- **`turn_detection`** moved under `audio.input` — use `{"type": "semantic_vad"}`
+- **`format` is an object** `{type, rate}` — type is MIME `"audio/pcm"`, NO `channels` field, field is `rate` not `sample_rate`
 - **Audio config nested**: `audio.input.format`, `audio.output.format`, `audio.output.voice`
 - **Transcription** at `audio.input.transcription.model`
 
@@ -101,10 +103,9 @@ The API moved from beta to GA and changed significantly. Do NOT use beta format.
 - Tools: list_files, read_file, write_file, run_command, git_status, git_diff
 - Transport: Streamable HTTP with session management (JSON-RPC over HTTP POST)
 
-## Port Forwarding (morgo11/WSL → LAN)
-- WSL IP: 172.31.200.221
-- Windows LAN IP: 192.168.0.126 (Wi-Fi)
-- Pattern: `netsh interface portproxy add v4tov4 listenport=PORT listenaddress=0.0.0.0 connectport=PORT connectaddress=172.31.200.221`
+## Port Forwarding (WSL → LAN)
+- Pattern: `netsh interface portproxy add v4tov4 listenport=PORT listenaddress=0.0.0.0 connectport=PORT connectaddress=<WSL_IP>`
+- Get WSL IP: `hostname -I` (first address)
 - Needs admin: `powershell.exe -Command "Start-Process netsh -ArgumentList '...' -Verb RunAs -Wait"`
 - Existing rules: 22 (SSH), 3001 (MCP), 5000, 8082
 - Firewall: `netsh advfirewall firewall add rule name="NAME" dir=in action=allow protocol=TCP localport=PORT`
@@ -114,12 +115,7 @@ The API moved from beta to GA and changed significantly. Do NOT use beta format.
 - Shows `[EventClassName]` and raw JSON for Unknown events
 - To disable: remove `addDebugMessage()` calls in `ChatViewModel.handleServerEvent()`
 
-## Current Status / Known Issues
-- Session connects successfully (SessionCreated fires)
-- Audio capture works (VAD speech_started/stopped events fire)
-- Text input sends conversation.item.create + response.create correctly
-- **Last fix**: `audio.input.format` changed from string `"pcm16"` to object `{type:"pcm16", channels:1, sample_rate:24000}` — was causing "Invalid type" error and empty responses
-- **Needs testing**: Whether responses now contain actual text/audio after the format fix
+## Known Limitations
 - Deep links (`mclaudio://`) don't work on sideloaded apps — use "Load projects" button instead (fetches from spotandfix.com/apps/mclaudio-projects.json)
 
 ## Conventions

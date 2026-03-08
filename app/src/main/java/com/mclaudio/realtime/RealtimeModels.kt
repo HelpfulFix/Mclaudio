@@ -14,8 +14,9 @@ data class SessionUpdateEvent(
 
 data class SessionConfig(
     val type: String = "realtime",
-    val model: String = "gpt-realtime-mini",
     val instructions: String? = null,
+    @SerializedName("output_modalities")
+    val outputModalities: List<String>? = listOf("text"),
     val audio: AudioConfig? = AudioConfig(),
     val tools: List<ToolDefinition>? = null
 )
@@ -27,19 +28,28 @@ data class AudioConfig(
 
 data class AudioInputConfig(
     val format: AudioFormat = AudioFormat(),
+    @SerializedName("turn_detection")
+    val turnDetection: TurnDetection? = TurnDetection(),
     val transcription: InputAudioTranscription? = InputAudioTranscription()
+)
+
+data class TurnDetection(
+    val type: String = "semantic_vad",
+    val eagerness: String = "auto",
+    @SerializedName("create_response")
+    val createResponse: Boolean = true,
+    @SerializedName("interrupt_response")
+    val interruptResponse: Boolean = true
 )
 
 data class AudioOutputConfig(
     val format: AudioFormat = AudioFormat(),
-    val voice: String = "alloy"
+    val voice: String = "ash"
 )
 
 data class AudioFormat(
-    val type: String = "pcm16",
-    val channels: Int = 1,
-    @SerializedName("sample_rate")
-    val sampleRate: Int = 24000
+    val type: String = "audio/pcm",
+    val rate: Int = 24000
 )
 
 data class InputAudioTranscription(
@@ -76,7 +86,13 @@ data class ContentPart(
 )
 
 data class ResponseCreateEvent(
-    val type: String = "response.create"
+    val type: String = "response.create",
+    val response: ResponseCreateConfig? = null
+)
+
+data class ResponseCreateConfig(
+    @SerializedName("output_modalities")
+    val outputModalities: List<String>? = null
 )
 
 data class FunctionCallOutputEvent(

@@ -240,7 +240,25 @@ class ChatViewModel @Inject constructor(
                 messages = state.messages + ChatMessage("user", text)
             )
         }
-        realtimeClient.sendTextMessage(text)
+
+        // If not yet connected, wait for connection before sending
+        if (!_uiState.value.isConnected) {
+            viewModelScope.launch {
+                // Wait up to 10 seconds for connection
+                var waited = 0
+                while (!_uiState.value.isConnected && waited < 100) {
+                    kotlinx.coroutines.delay(100)
+                    waited++
+                }
+                if (_uiState.value.isConnected) {
+                    realtimeClient.sendTextMessage(text)
+                } else {
+                    _uiState.update { it.copy(error = "Failed to connect — could not send message") }
+                }
+            }
+        } else {
+            realtimeClient.sendTextMessage(text)
+        }
     }
 
     fun clearError() {
@@ -268,8 +286,6 @@ class ChatViewModel @Inject constructor(
             is ServerEvent.SessionCreated -> {
                 Timber.d("Session created")
                 _uiState.update { it.copy(isConnected = true, isConnecting = false) }
-                // Auto-start listening for hands-free mode
-                startListening()
             }
 
             is ServerEvent.SessionUpdated -> {
@@ -375,7 +391,6 @@ class ChatViewModel @Inject constructor(
                         val textParts = mutableListOf<String>()
                         for (i in 0 until content.size()) {
                             val part = content[i].asJsonObject
-                            val partType = part.get("type")?.asString
                             val text = part.get("text")?.asString
                                 ?: part.get("transcript")?.asString
                             if (text != null) textParts.add(text)
@@ -384,10 +399,13 @@ class ChatViewModel @Inject constructor(
                         if (fullText.isNotEmpty()) {
                             _uiState.update { state ->
                                 val messages = state.messages.toMutableList()
-                                // Check if we already have a streaming message to finalize
                                 val lastMsg = messages.lastOrNull()
-                                if (lastMsg != null && lastMsg.role == "assistant" && lastMsg.isStreaming) {
-                                    messages[messages.lastIndex] = ChatMessage("assistant", fullText)
+                                // Skip if streaming deltas already captured this message
+                                if (lastMsg != null && lastMsg.role == "assistant" &&
+                                    (lastMsg.isStreaming || lastMsg.text == fullText)) {
+                                    if (lastMsg.isStreaming) {
+                                        messages[messages.lastIndex] = ChatMessage("assistant", fullText)
+                                    }
                                 } else {
                                     messages.add(ChatMessage("assistant", fullText))
                                 }
@@ -403,13 +421,29 @@ class ChatViewModel @Inject constructor(
             }
 
             is ServerEvent.ResponseDone -> {
+                val resp = event.response
+                val status = resp?.get("status")?.asString
+                if (status == "failed") {
+                    val error = resp?.getAsJsonObject("status_details")
+                        ?.getAsJsonObject("error")
+                    val errorMsg = error?.get("message")?.asString ?: "Unknown error"
+                    val errorCode = error?.get("code")?.asString ?: ""
+                    Timber.e("Response failed: $errorCode - $errorMsg")
+                    _uiState.update { it.copy(error = "$errorCode: $errorMsg") }
+                }
                 _uiState.update { it.copy(isResponding = false) }
             }
 
             is ServerEvent.Error -> {
                 Timber.e("Realtime error: ${event.message}")
                 addDebugMessage("[ERROR] ${event.message}")
-                _uiState.update { it.copy(error = event.message) }
+                _uiState.update {
+                    it.copy(
+                        error = event.message,
+                        isConnecting = false,
+                        isConnected = false
+                    )
+                }
             }
 
             is ServerEvent.RateLimitUpdated -> { /* ignore */ }

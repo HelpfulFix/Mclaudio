@@ -214,71 +214,51 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
                     .padding(16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                // Text input (toggle-able)
-                AnimatedVisibility(visible = showTextInput && uiState.isConnected) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        OutlinedTextField(
-                            value = textInput,
-                            onValueChange = { textInput = it },
-                            modifier = Modifier.weight(1f),
-                            placeholder = { Text("Type a message...") },
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                            keyboardActions = KeyboardActions(onSend = {
+                // Text input — always visible
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = textInput,
+                        onValueChange = { textInput = it },
+                        modifier = Modifier.weight(1f),
+                        placeholder = { Text("Type a message...") },
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                        keyboardActions = KeyboardActions(onSend = {
+                            if (textInput.isNotBlank()) {
+                                if (!uiState.isConnected) viewModel.connect()
                                 viewModel.sendText(textInput)
                                 textInput = ""
-                            }),
-                            singleLine = true
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        FilledIconButton(onClick = {
+                            }
+                        }),
+                        singleLine = true
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    FilledIconButton(onClick = {
+                        if (textInput.isNotBlank()) {
+                            if (!uiState.isConnected) viewModel.connect()
                             viewModel.sendText(textInput)
                             textInput = ""
-                        }) {
-                            Icon(Icons.Default.Send, "Send")
                         }
+                    }) {
+                        Icon(Icons.Default.Send, "Send")
                     }
                 }
 
-                // Main controls row
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (!uiState.isConnected) {
-                        Button(
-                            onClick = {
-                                permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                            },
-                            enabled = !uiState.isConnecting
-                        ) {
-                            Text(if (uiState.isConnecting) "Connecting..." else "Start")
-                        }
-                    } else {
-                        // Mic toggle
-                        VoiceButton(
-                            isListening = uiState.isListening,
-                            isSpeaking = uiState.isSpeaking,
-                            isResponding = uiState.isResponding,
-                            onToggle = {
-                                if (uiState.isListening) viewModel.stopListening()
-                                else viewModel.startListening()
-                            }
-                        )
-
-                        // Text input toggle
-                        TextButton(onClick = { showTextInput = !showTextInput }) {
-                            Text(if (showTextInput) "Hide keyboard" else "Type instead")
-                        }
-
-                        // Disconnect
-                        TextButton(onClick = { viewModel.disconnect() }) {
-                            Text("End", color = MaterialTheme.colorScheme.error)
-                        }
+                // Connect/disconnect
+                if (!uiState.isConnected) {
+                    Button(
+                        onClick = { viewModel.connect() },
+                        enabled = !uiState.isConnecting
+                    ) {
+                        Text(if (uiState.isConnecting) "Connecting..." else "Start")
+                    }
+                } else {
+                    TextButton(onClick = { viewModel.disconnect() }) {
+                        Text("End", color = MaterialTheme.colorScheme.error)
                     }
                 }
             }

@@ -30,6 +30,7 @@ class AudioManager @Inject constructor() {
 
     private var audioRecord: AudioRecord? = null
     private var audioTrack: AudioTrack? = null
+    @Volatile
     private var isRecording = false
 
     private val _isCapturing = MutableStateFlow(false)
@@ -48,7 +49,7 @@ class AudioManager @Inject constructor() {
         )
 
         audioRecord = AudioRecord(
-            MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+            MediaRecorder.AudioSource.VOICE_RECOGNITION,
             SAMPLE_RATE,
             CHANNEL_IN,
             ENCODING,

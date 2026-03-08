@@ -35,7 +35,8 @@ class AppPreferences @Inject constructor(
     }
 
     val model: Flow<String> = context.dataStore.data.map { prefs ->
-        prefs[KEY_MODEL] ?: "gpt-realtime-mini"
+        val stored = prefs[KEY_MODEL] ?: ""
+        if (stored.isBlank()) "gpt-4o-mini-realtime-preview" else stored
     }
 
     val voice: Flow<String> = context.dataStore.data.map { prefs ->
